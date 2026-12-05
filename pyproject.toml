@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "beets-origincover"
+version = "0.1.0"
+description = "beets plugin that gives an album its cover at import, from the picture that came with the download"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["beets>=2.14"]
+
+# `beetsplug` is a namespace package that beets and its plugins share: it
+# must not get an __init__.py here.
+[tool.setuptools]
+packages = ["beetsplug"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-p no:cacheprovider"

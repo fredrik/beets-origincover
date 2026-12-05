@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Run on the workstation, in this repo. Builds and uses the development
+# container for origincover (see Containerfile). Changes nothing outside this
+# repo and podman's own image store.
+#
+#   ./dev build            build the image (needs network; the only step that does)
+#   ./dev test [args]      run pytest in the container, args passed on
+#   ./dev run <command>    run a command in the container
+#   ./dev shell            a shell in the container
+#   ./dev source           copy the installed beets and plugins to .beets-src/, for reading
+#
+# Every container is thrown away when its command ends, has no network, and
+# sees only this repo, at /work. /tmp in it is a tmpfs. The one exception: a
+# checkout of originfile next to this repo is shown read-only at /originfile,
+# so that the tests can load the two plugins together.
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")"
+
+IMAGE=localhost/origincover-dev
+SITE=/home/fredrik/.local/share/uv/tools/beets/lib/python3.13/site-packages
+
+in_container() {
+    local tty=() sibling=()
+    [ -t 0 ] && [ -t 1 ] && tty=(-it)
+    [ -f ../originfile/beetsplug/originfile.py ] \
+        && sibling=(-v "$(readlink -f ../originfile)":/originfile:ro)
+    podman run --rm "${tty[@]}" \
+        --network none \
+        --userns keep-id:uid=1000,gid=100 \
+        --security-opt label=disable \
+        --tmpfs /tmp:rw,exec,mode=1777 \
+        --env PYTHONDONTWRITEBYTECODE=1 \
+        -v "$PWD":/work \
+        "${sibling[@]}" \
+        "$IMAGE" "$@"
+}
+
+case "${1:-}" in
+    build)  podman build -t "$IMAGE" -f Containerfile . ;;
+    test)   shift; in_container pytest "$@" ;;
+    run)    shift; in_container "$@" ;;
+    shell)  in_container bash ;;
+    source)
+        rm -rf .beets-src
+        mkdir .beets-src
+        in_container cp -r "$SITE/beets" "$SITE/beetsplug" /work/.beets-src/
+        echo "beets and its plugins, as installed, are in .beets-src/ (read-only copies)"
+        ;;
+    *)      sed -n '2,15p' "$0"; exit 1 ;;
+esac
