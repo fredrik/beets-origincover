@@ -57,6 +57,15 @@ what you need from it is also said here.
 - If you need another package in the image, add it to the `Containerfile`,
   rebuild, and say so in your report: the real container will not have it.
 
+## How to work
+
+Make strong use of subagents, and give each the model that fits how hard its
+task is: a small, fast model for looking things up and for mechanical work
+(reading the beets source for one of the questions below, making test
+fixtures, running the tests and reporting), a middle one for well-specified
+writing of code and tests, and the strongest for the design decisions and
+for reviewing the result. Keep the decisions and the final check yourself.
+
 ## The setup the plugin will run in
 
 - beets 2.14.1 on Python 3.13, on Debian 13: what the development container
@@ -81,7 +90,7 @@ what you need from it is also said here.
     auto: yes
     sources: [filesystem]
     cautious: no
-    max_filesize: 10000000
+    max_filesize: 10000000   # fetchart's own; origincover has no limit
     # no cover_format: see "Why fetchart is being replaced at import"
   ```
 
@@ -136,7 +145,8 @@ Three things are wrong with `fetchart`'s `filesystem` source for this job.
 3. It cannot make a JPEG of a PNG without changing the source. With
    `cover_format: JPEG` beets writes the new file next to the original, in
    the folder being imported, and deletes the original. So `cover_format` is
-   off, and a PNG arrives as `cover.png`, to be put right by hand.
+   off, and a PNG arrives as `cover.png`, to be put right by hand. The
+   plugin does not convert either: it takes no PNG at all.
 
 ## What the plugin must do
 
@@ -145,67 +155,61 @@ Three things are wrong with `fetchart`'s `filesystem` source for this job.
   library (by path, or with `-L` and a query), `move`, `modify`, `update`
   and `remove` are not its business: beets moves and removes the recorded
   cover itself.
-- Find the picture in the download. Look in the album's top folder: the one
-  folder the audio is in, or, when the discs are in subfolders, the folder
-  above them. Only if the top folder has no picture that counts, look in the
-  folders the audio is in.
-- Which picture counts. This is the part `fetchart` got wrong, so it is to be
-  simple and to be tested name by name. My proposal; if you find a reason
-  against it, say so in the report and do what you think is right:
-  1. A file whose name without the extension is, ignoring case, exactly
-     `cover`; then exactly `front`; then `folder`; then `album`; then `art`.
-  2. Then a file whose name has one of those words in it as a word, ignoring
-     case (`Front Cover.jpg`, `Artist - Album (cover).png`), but never one
-     that also has `back`, `inlay`, `tray`, `disc`, `cd`, `booklet`,
-     `spine` or `obi` as a word.
-  3. Then, if the folder holds exactly one picture, that one, whatever it is
-     called: a download whose only image is `Artist - Album.jpg` gets it as
-     its cover today, and should still.
-  4. Otherwise none.
-  Among equals a JPEG goes before a PNG, and then the names in order. A
-  picture is a regular file ending in `.jpg`, `.jpeg` or `.png`, ignoring
-  case; do not follow links. The lists of names are config options with
-  these defaults.
+- Find the picture in the download. Look in one folder only, the album's
+  top folder: the folder the audio is in, or, when the discs are in
+  subfolders, the folder above them. Do not look in disc folders or in any
+  other subfolder (`Artwork`, `Scans`): what is there is not my concern.
+- Which picture counts. Only JPEGs: a regular file ending in `.jpg` or
+  `.jpeg`. Names and extensions are compared ignoring case; do not follow
+  links. In this order:
+  1. `cover.jpg`
+  2. `folder.jpg`
+  3. `front.jpg`
+  4. if the folder holds exactly one JPEG, that one, whatever it is called
+  5. otherwise none.
+  Where a rule could take either `.jpg` or `.jpeg`, `.jpg` goes first. That
+  is the whole rule: no matching of words inside names, no lists of names to
+  exclude, no config options for it. It comes from a count over 877 of my
+  downloads: `cover.jpg` is at the top of 63 % of them, `folder.jpg` or
+  `front.jpg` of another 19 %, and a single JPEG named after the album of
+  another 10 %. The rest (the two sides of a vinyl sleeve as `A.jpg` and
+  `B.jpg`, pictures only in subfolders, PNG only) get no cover, and I fetch
+  one online afterwards.
+- PNG is ignored altogether, as if the file were not there: it is never the
+  cover, never converted, and does not count for rule 4. A download with
+  only `cover.png` gets no cover.
 - Set it as the album's cover through beets, so that it ends as `cover.jpg`
   in the album's folder, is recorded as `artpath`, and the event that beets
   sends when art is set is sent. The file ends at mode 0644, whatever the
   source had and whether or not the `permissions` plugin is loaded.
-- A JPEG that is within the size limit is copied as it is: the cover in the
-  library is the source file byte for byte.
-- A PNG, and anything else that is not a JPEG whatever its name says, is
-  converted to a JPEG. Look at what the file is, not at its extension. The
-  case that broke before: a 30 MB PNG, 4320×4320, 16 bits per channel with
-  an alpha channel. Pillow fails on it ("cannot write mode RGBA as JPEG");
-  ImageMagick made a 6.3 MB JPEG of it in seconds. The real container has
-  both, and beets' own `ArtResizer` chooses between them: see what it offers
-  before you call anything yourself. An alpha channel is flattened onto
-  white.
-- A size limit, 10 MB by default (`max_filesize`, in bytes, as `fetchart`
-  has it; 0 for none): a picture over it is made smaller until it is under,
-  by quality first and by dimensions if that is not enough, and never below
-  600 px wide without a warning.
-- All converting and shrinking happens on a copy in a temporary folder that
-  is neither in the folder imported from nor in the library, and the
-  temporary file is gone afterwards, also after a failure. The folder
-  imported from is never written to, whatever `import.move` says: contents,
-  names, modes and modification times stay exactly as they were.
+- The picture is copied as it is, whatever its size: the cover in the
+  library is the source file byte for byte. The plugin never converts,
+  resizes or recompresses a picture, and has no size limit. My largest
+  covers are 10 to 20 MB, and they are to arrive as they are.
+- The file chosen must really be a JPEG: check its first bytes (`FF D8
+  FF`), not only its name. One that is something else (a PNG named
+  `cover.jpg`, a text file) is a failure as described below, and the album
+  gets no cover.
+- The folder imported from is never written to, whatever `import.move`
+  says: contents, names, modes and modification times stay exactly as they
+  were. The picture is copied, never moved.
 - If the album already has a cover when the plugin gets to it (because
   `fetchart` still has `auto: yes`, or another plugin set one), leave it and
   say nothing.
 - An album whose download has no picture that counts gets no cover. Say so
   in one line that shows without `-v`, naming the album and the folder
   looked in: I want to see it in what the unattended import sends me. When
-  several pictures were there and none counted, name them in that line.
+  pictures were there and none counted (several JPEGs, or a `.png`), name
+  them in that line.
 - A singleton has no album and gets no cover.
-- A failure in the plugin (a picture that cannot be read, a failed
-  conversion, a permission error) is logged as a warning and must not abort
-  the import. Every warning names the step that failed, the file, and what
-  had been done before: `could not convert <file> to JPEG: <error>`, not the
-  bare error. An album whose cover failed is left without one, with nothing
+- A failure in the plugin (a picture that cannot be read or is not a JPEG,
+  a permission error) is logged as a warning and must not abort the import.
+  Every warning names the step that failed and the file:
+  `could not copy <file> to <album folder>: <error>`, not the bare error.
+  An album whose cover failed is left without one, with nothing
   half-written in its folder.
 - What it does on a normal import is one line at debug level
-  (`origincover: <source> -> <album folder>/cover.jpg`, with "converted from
-  PNG" or "reduced from N bytes" when that happened).
+  (`origincover: <source> -> <album folder>/cover.jpg`).
 
 ## Things to find out rather than assume
 
@@ -238,9 +242,6 @@ you found.
   plugins loaded has any effect on each other; and whether `scrub`, `zero`
   or `permissions` depend on the order of plugins. Say where `origincover`
   should go in the list.
-- What beets' `ArtResizer` can do in this container (which backend it picks,
-  converting, resizing to a file size, reading a format and dimensions) and
-  whether using it keeps the plugin to "beets and the standard library".
 - How the plugin's lines reach the output. In beets 2.14.1 an event handler
   of a plugin logs at warning level by default, info with `-v` and debug with
   `-vv`; see whether that holds for the event or stage you choose, and how
@@ -265,26 +266,27 @@ All of it in the development container, with `./dev test`.
     same bytes, 0644, recorded as `artpath`;
   - the source folder left exactly as it was after every kind of import here
     (contents, names, modes and modification times; not access times), also
-    with `import.move` on, and also when the picture was converted or made
-    smaller;
+    with `import.move` on;
   - a multi-disc download with the discs in subfolders and the picture at
-    the top; the same with the picture in the first disc folder only; and
+    the top; the same with the picture in the first disc folder only, which
+    gets no cover; and
     two disc folders directly in the folder given to `beet import`, next to
     another album and a stray picture;
   - the names, one test per rule: `cover.jpg` next to `Back Cover.jpg` (the
-    case `fetchart` gets wrong), `Cover.JPG`, `front.jpg`, `folder.jpg`,
-    `cover.png` next to `cover.jpg`, `Front Cover.jpg`, a single picture
-    with any name, two pictures of which neither counts, a link, and a
-    folder named `cover.jpg`;
-  - a PNG, and a PNG with an alpha channel and 16 bits per channel, become a
-    JPEG; a JPEG named `.png` and a PNG named `.jpg` are treated as what
-    they are;
-  - a picture over the limit ends under it; one under it is not touched;
+    case `fetchart` gets wrong), `Cover.JPG`, `cover.jpeg`, `folder.jpg`
+    next to `front.jpg`, `front.jpg` next to `back.jpg`, a single JPEG with
+    any name, `A.jpg` next to `B.jpg` (none), a picture only in an `Artwork`
+    subfolder (none), a link, and a folder named `cover.jpg`;
+  - PNG: `cover.png` alone gives no cover; `cover.png` next to `cover.jpg`
+    gives the JPEG; `cover.png` next to one JPEG of any name gives the JPEG;
+    a PNG named `cover.jpg` gives a warning and no cover;
+  - a JPEG of 15 MB arrives byte for byte;
   - no picture: no cover, the one line, and no other output;
   - a file that is not a picture at all but is named `cover.jpg`: a warning
     that names it, the import completes, the album has no cover and its
     folder has no leftover;
-  - no temporary file is left anywhere, after success and after failure;
+  - nothing is left behind anywhere outside the library, after success and
+    after failure;
   - an album that already has a cover when the plugin runs (with `fetchart`
     at `auto: yes` in that test) keeps it;
   - a re-import by path and one with `-L` and a query, a `beet move`, a
@@ -296,7 +298,7 @@ All of it in the development container, with `./dev test`.
 - Imports in tests cannot reach MusicBrainz: import as-is, or stub the
   lookup. Make the small audio files and the pictures the tests need
   yourself (a second of silence; pictures made with ImageMagick or Pillow in
-  the container); do not download any. The large PNG can be made, not
+  the container); do not download any. The 15 MB picture can be made, not
   stored.
 - Run the cases with the plugins of the real config enabled at least once
   (`fetchart` with `auto: no`, `permissions`, `scrub`, `zero`, and
